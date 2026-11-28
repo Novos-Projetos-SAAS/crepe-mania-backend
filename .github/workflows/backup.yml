@@ -1,0 +1,163 @@
+name: Database Automático Backup
+
+on:
+  schedule:
+    # 04:27 BRT = 07:27 UTC
+    - cron: "27 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: crepe-mania-postgres-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Validar configuração
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME }}
+          HEALTHCHECKS_URL: ${{ secrets.HEALTHCHECKS_URL }}
+        run: |
+          set -euo pipefail
+          for key in DATABASE_URL R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_BUCKET_NAME HEALTHCHECKS_URL; do
+            if [[ -z "${!key}" ]]; then
+              echo "::error::Secret obrigatório ausente: $key"
+              exit 1
+            fi
+          done
+          if [[ "$R2_BUCKET_NAME" != "crepe-mania-backup" ]]; then
+            echo "::error::Configure o bucket exclusivo crepe-mania-backup."
+            exit 1
+          fi
+
+      - name: Preparar ambiente PostgreSQL
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          PGCONNECT_TIMEOUT: "30"
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y ca-certificates curl gnupg
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl --fail --silent --show-error --location \
+            -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
+            https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt noble-pgdg main" \
+            | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client-17
+          server_version=$(/usr/lib/postgresql/17/bin/psql -X -A -t -w \
+            --dbname="$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'SHOW server_version_num')
+          if [[ ! "$server_version" =~ ^[0-9]+$ ]]; then
+            echo "::error::Não foi possível identificar a versão do PostgreSQL."
+            exit 1
+          fi
+          major=$((server_version / 10000))
+          if (( major < 15 )); then
+            echo "::error::Versão PostgreSQL inferior ao mínimo do projeto (15)."
+            exit 1
+          fi
+          if (( major != 17 )); then
+            sudo apt-get install -y "postgresql-client-$major"
+          fi
+          echo "PG_BIN=/usr/lib/postgresql/$major/bin" >> "$GITHUB_ENV"
+          "/usr/lib/postgresql/$major/bin/pg_dump" --version
+          aws --version
+
+      - name: Gerar e validar backup PostgreSQL
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          PGCONNECT_TIMEOUT: "30"
+        run: |
+          set -euo pipefail
+          umask 077
+          work_dir="$RUNNER_TEMP/crepe-mania-backup"
+          mkdir -p "$work_dir"
+          read -r timestamp date_path < <(date -u '+%Y-%m-%d_%H-%M-%S %Y/%m')
+          filename="backup-crepe-mania-${timestamp}.dump.gz"
+          "$PG_BIN/pg_dump" --dbname="$DATABASE_URL" --no-password \
+            --format=custom --file="$work_dir/backup.dump"
+          test -s "$work_dir/backup.dump"
+          # Confere o catálogo e lê o conteúdo sem restaurar em nenhum banco.
+          "$PG_BIN/pg_restore" --list "$work_dir/backup.dump" > /dev/null
+          "$PG_BIN/pg_restore" --exit-on-error --file=/dev/null "$work_dir/backup.dump"
+          gzip -c "$work_dir/backup.dump" > "$work_dir/$filename"
+          gzip -t "$work_dir/$filename"
+          (
+            cd "$work_dir"
+            sha256sum "$filename" > "$filename.sha256"
+            sha256sum --check "$filename.sha256"
+          )
+          rm -f "$work_dir/backup.dump"
+          {
+            echo "BACKUP_FILE=$work_dir/$filename"
+            echo "HASH_FILE=$work_dir/$filename.sha256"
+            echo "DATE_PATH=$date_path"
+          } >> "$GITHUB_ENV"
+
+      - name: Enviar backup para Cloudflare R2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          AWS_PAGER: ""
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME }}
+        run: |
+          set -euo pipefail
+          endpoint="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          prefix="backups/postgres/$DATE_PATH"
+          # Publica o hash por último, após confirmar o tamanho do dump remoto.
+          for file in "$BACKUP_FILE" "$HASH_FILE"; do
+            key="$prefix/$(basename "$file")"
+            aws s3 cp "$file" "s3://$R2_BUCKET_NAME/$key" \
+              --endpoint-url "$endpoint" --only-show-errors
+            remote_size=$(aws s3api head-object --bucket "$R2_BUCKET_NAME" \
+              --key "$key" --endpoint-url "$endpoint" --query ContentLength --output text)
+            local_size=$(stat -c %s "$file")
+            if [[ "$remote_size" != "$local_size" ]]; then
+              echo "::error::Tamanho remoto divergente do arquivo local."
+              exit 1
+            fi
+          done
+          echo "Backup e hash enviados; tamanhos remotos conferidos."
+
+      - name: Notificar sucesso
+        if: success()
+        env:
+          HEALTHCHECKS_URL: ${{ secrets.HEALTHCHECKS_URL }}
+        run: |
+          curl --fail --silent --show-error --output /dev/null \
+            --connect-timeout 10 --max-time 30 --retry 3 "${HEALTHCHECKS_URL%/}"
+
+      - name: Notificar falha
+        if: failure()
+        env:
+          HEALTHCHECKS_URL: ${{ secrets.HEALTHCHECKS_URL }}
+        run: |
+          if [[ -z "$HEALTHCHECKS_URL" ]]; then
+            echo "::warning::HEALTHCHECKS_URL ausente; não foi possível notificar a falha."
+            exit 0
+          fi
+          curl --fail --silent --show-error --output /dev/null \
+            --connect-timeout 10 --max-time 30 --retry 3 "${HEALTHCHECKS_URL%/}/fail"
+
+      - name: Limpar arquivos temporários
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/crepe-mania-backup"
