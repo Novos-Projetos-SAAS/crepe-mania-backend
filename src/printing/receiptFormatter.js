@@ -51,8 +51,11 @@ export function receiptLines(order, { columns = 32, secondCopy = false } = {}) {
   lines.push(separator);
   for (const item of order.itens ?? []) {
     const category = clean(item.categoria_nome_snapshot) || clean(item.tipo_produto_snapshot);
-    if (category) lines.push(`[${category}]`);
-    lines.push(`${item.quantidade}x ${clean(item.produto_nome_snapshot)}  ${money(item.subtotal)}`);
+    const product = clean(item.produto_nome_snapshot);
+    // A categoria precisa acompanhar o nome na mesma entrada da comanda:
+    // nomes como "Calabresa" se repetem em crepes, pasteis e pizzas.
+    const itemLabel = category ? `${category} - ${product}` : product;
+    lines.push(`${item.quantidade}x ${itemLabel}  ${money(item.subtotal)}`);
     for (const extra of item.adicionais ?? []) lines.push(`  + ${extra.quantidade_por_unidade}x ${clean(extra.nome_snapshot)}`);
     if (item.observacoes) lines.push(`  Obs.: ${clean(item.observacoes)}`);
   }
