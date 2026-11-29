@@ -55,9 +55,17 @@ export function receiptLines(order, { columns = 32, secondCopy = false } = {}) {
     // A categoria precisa acompanhar o nome na mesma entrada da comanda:
     // nomes como "Calabresa" se repetem em crepes, pasteis e pizzas.
     const itemLabel = category ? `${category} - ${product}` : product;
-    lines.push(`${item.quantidade}x ${itemLabel}  ${money(item.subtotal)}`);
-    for (const extra of item.adicionais ?? []) lines.push(`  + ${extra.quantidade_por_unidade}x ${clean(extra.nome_snapshot)}`);
+    // Separar a descricao dos valores evita precos "soltos" quando a bobina
+    // quebra uma linha longa (58 mm = 32 colunas).
+    lines.push(`${item.quantidade}x ${itemLabel}`);
+    for (const extra of item.adicionais ?? []) {
+      const perUnit = Number(item.quantidade) > 1 ? ' por unidade' : '';
+      lines.push(`  Adicional: ${extra.quantidade_por_unidade}x ${clean(extra.nome_snapshot)}${perUnit}`);
+      // Este acrescimo ja esta incluso no valor total do item.
+      lines.push(`  Acrescimo: ${money(extra.subtotal)}`);
+    }
     if (item.observacoes) lines.push(`  Obs.: ${clean(item.observacoes)}`);
+    lines.push(`  Total do item: ${money(item.subtotal)}`, '');
   }
   lines.push(separator, `Subtotal: ${money(order.subtotal)}`, `Entrega: ${money(order.taxa_entrega)}`, `TOTAL: ${money(order.total)}`, `Pagamento: ${clean(order.metodo_pagamento_confirmado_nome ?? order.metodo_pagamento_nome_snapshot)}`);
   if (order.fluxo_pagamento === 'INFINITEPAY' && order.confirmacao_liberacao_id && order.liberado_operacionalmente_em) lines.push('PAGO ONLINE - NAO COBRAR');
