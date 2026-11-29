@@ -21,15 +21,64 @@ describe('categoria nos itens da comanda', () => {
   it.each([32, 48])('identifica categorias de produtos homonimos em bobina de %i colunas', (columns) => {
     const text = formatTextReceipt(order, { columns });
     const unwrapped = text.replace(/\s+/g, ' ');
-    expect(unwrapped).toContain('2x Crepes salgados - Calabresa R$ 20,00');
-    expect(unwrapped).toContain('1x Pizzas salgadas - Calabresa R$ 10,00');
+    expect(unwrapped).toContain('2x Crepes salgados - Calabresa Total do item: R$ 20,00');
+    expect(unwrapped).toContain('1x Pizzas salgadas - Calabresa Total do item: R$ 10,00');
   });
 
   it('preserva tipo como alternativa em snapshot antigo sem nome de categoria', () => {
     const text = formatTextReceipt({
       ...order, itens: [{ quantidade: 2, produto_nome_snapshot: 'Calabresa', tipo_produto_snapshot: 'CREPE', subtotal: '20.00', adicionais: [] }],
     });
-    expect(text.replace(/\s+/g, ' ')).toContain('2x CREPE - Calabresa R$ 20,00');
+    expect(text.replace(/\s+/g, ' ')).toContain('2x CREPE - Calabresa Total do item: R$ 20,00');
+  });
+
+  it.each([32, 48])('distingue adicional pago de item duplicado na bobina de %i colunas', (columns) => {
+    const pizzaOrder = {
+      ...order,
+      subtotal: '71.00',
+      total: '71.00',
+      itens: [
+        {
+          quantidade: 1,
+          produto_nome_snapshot: 'Calabresa',
+          categoria_nome_snapshot: 'Pizzas salgadas',
+          preco_base_snapshot: '52.00',
+          subtotal: '57.00',
+          adicionais: [{ quantidade_por_unidade: 1, nome_snapshot: 'Calabresa', subtotal: '5.00' }],
+        },
+        {
+          quantidade: 1,
+          produto_nome_snapshot: 'Suco de Maracujá',
+          categoria_nome_snapshot: 'Sucos naturais',
+          subtotal: '14.00',
+          adicionais: [],
+        },
+      ],
+    };
+    const text = formatTextReceipt(pizzaOrder, { columns });
+    expect(text).toContain('1x Pizzas salgadas - Calabresa');
+    expect(text).toContain('Adicional: 1x Calabresa');
+    expect(text).toContain('Acrescimo: R$ 5,00');
+    expect(text).toContain('Total do item: R$ 57,00');
+    expect(text).toContain('Total do item: R$ 14,00');
+    expect(text).not.toContain('+ 1x Calabresa');
+    expect(text).toMatch(/Total do item: R\$ 57,00\n\n1x Sucos naturais/);
+    expect(text).toContain('TOTAL: R$ 71,00');
+  });
+
+  it('indica quando o adicional e aplicado a cada unidade', () => {
+    const text = formatTextReceipt({
+      ...order,
+      itens: [{
+        quantidade: 2,
+        produto_nome_snapshot: 'Calabresa',
+        categoria_nome_snapshot: 'Crepes salgados',
+        subtotal: '30.00',
+        adicionais: [{ quantidade_por_unidade: 1, nome_snapshot: 'Queijo', subtotal: '10.00' }],
+      }],
+    });
+    expect(text).toContain('Adicional: 1x Queijo por unidade');
+    expect(text).toContain('Acrescimo: R$ 10,00');
   });
 
   it('aplica categoria tambem na comanda HTML', () => {
