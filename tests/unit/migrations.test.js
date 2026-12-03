@@ -44,7 +44,7 @@ describe('migrations PostgreSQL', () => {
     }
   });
 
-  it('mantem quinze seeds versionados sem executar nenhum', () => {
-    expect(seedFiles).toHaveLength(15);
+  it('mantem dezesseis seeds versionados sem executar nenhum', () => {
+    expect(seedFiles).toHaveLength(16);
   });
 });
