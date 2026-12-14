@@ -18,6 +18,7 @@ export const seedFiles = [
   '014_configuracao_infinitepay_desabilitada.js',
   '015_imagens_produtos_crepe_mania.js',
   '016_imagens_novos_produtos.js',
+  '017_crepes_no_palito.js',
 ];
 
 export async function loadSeedDescriptors(baseUrl = new URL('./versions/', import.meta.url)) {
