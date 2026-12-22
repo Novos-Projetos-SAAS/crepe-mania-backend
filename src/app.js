@@ -1,3 +1,4 @@
+import { monitorRoutes } from './routes/monitorRoutes.js';
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -41,9 +42,11 @@ export function createApp() {
   app.use('/api/v1/admin', adminRoutes);
   app.use('/api/v1/agente-impressao/android', androidPrintAgentRoutes);
   app.use('/api/v1/agente-impressao', printAgentRoutes);
+  app.use('/api/v1/monitor', monitorRoutes);
   app.use(notFound);
   app.use(errorHandler);
   return app;
 }
 
 export const app = createApp();
+
