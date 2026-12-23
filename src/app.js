@@ -1,3 +1,4 @@
+import { enabled, measure } from './passareMetrics.js';
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -19,6 +20,7 @@ import { safeRequestPath } from './utils/sanitize.js';
 
 export function createApp() {
   const app = express();
+  if (enabled) app.use(measure);
   app.set('trust proxy', env.TRUST_PROXY);
   app.disable('x-powered-by');
   app.use(requestContext);
