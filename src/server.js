@@ -14,7 +14,8 @@ import { startInfinitepayWorkers, stopInfinitepayWorkers } from './workers/infin
 
 validateRuntimeEnv();
 const server = http.createServer(app);
-attachSocket(server);
+import { watchSocket } from './passareMetrics.js';
+watchSocket(attachSocket(server));
 startPushWorker();
 startInfinitepayWorkers();
 
